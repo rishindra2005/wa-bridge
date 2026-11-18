@@ -1,0 +1,14 @@
+# Runtime data: session keys, messages, media. Never commit.
+store/
+whatsapp-bridge/store/
+# Build outputs
+whatsapp-bridge/whatsapp-bridge
+whatsapp-bridge/whatsapp-bridge.exe
+whatsapp-bridge/*.prev
+whatsapp-bridge/*.orig
+dist/
+# Python
+__pycache__/
+.venv/
+*.pyc
+.env
