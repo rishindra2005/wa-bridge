@@ -2067,7 +2067,7 @@ func handleMessage(client *whatsmeow.Client, messageStore *MessageStore, msg *ev
 	if !msg.Info.IsFromMe && msg.Info.Chat.Server != "g.us" && strings.TrimSpace(msg.Info.PushName) != "" {
 		pushName := strings.TrimSpace(msg.Info.PushName)
 		if name == "" || name == msg.Info.Chat.User {
-			logger.Infof("Updating chat name from PushName for %s: %s -> %s", chatJID, name, pushName)
+			logger.Debugf("Updating chat name from PushName for %s: %s -> %s", chatJID, name, pushName)
 			name = pushName
 		}
 	}
@@ -2266,10 +2266,11 @@ func handleMessage(client *whatsmeow.Client, messageStore *MessageStore, msg *ev
 		}
 
 		// Log based on message type
+		// Message text and senders are private: only at DEBUG.
 		if mediaType != "" {
-			fmt.Printf("[%s] %s %s: [%s: %s] %s\n", timestamp, direction, sender, mediaType, filename, content)
+			logger.Debugf("[%s] %s %s: [%s: %s] %s", timestamp, direction, sender, mediaType, filename, content)
 		} else if content != "" {
-			fmt.Printf("[%s] %s %s: %s\n", timestamp, direction, sender, content)
+			logger.Debugf("[%s] %s %s: %s", timestamp, direction, sender, content)
 		}
 	}
 }
@@ -3033,8 +3034,9 @@ func renderPairingQRCodes(qrChan <-chan whatsmeow.QRChannelItem, w io.Writer, re
 func main() {
 	flag.Parse()
 
-	// Set up logger with DEBUG level for more detailed logging
-	logger := waLog.Stdout("Client", "DEBUG", true)
+	// Log level from WHATSAPP_LOG_LEVEL (DEBUG, INFO, WARN, ERROR); INFO by default.
+	// DEBUG includes protocol XML, message text and contact names: use it only to debug.
+	logger := waLog.Stdout("Client", logLevelFromEnv(), true)
 	logger.Infof("Starting WhatsApp client...")
 
 	logger.Infof("%s", webhookStartupMessage(forwardSelfMessages))
@@ -3698,7 +3700,7 @@ func handleHistorySync(client *whatsmeow.Client, messageStore *MessageStore, his
 				}
 
 				// Log the message content for debugging
-				logger.Infof("Message content: %v, Media Type: %v", content, mediaType)
+				logger.Debugf("Message content: %v, Media Type: %v", content, mediaType)
 
 				// Skip messages with no content and no media
 				if content == "" && mediaType == "" {
@@ -3784,10 +3786,10 @@ func handleHistorySync(client *whatsmeow.Client, messageStore *MessageStore, his
 					syncedCount++
 					// Log successful message storage
 					if mediaType != "" {
-						logger.Infof("Stored message: [%s] %s -> %s: [%s: %s] %s",
+						logger.Debugf("Stored message: [%s] %s -> %s: [%s: %s] %s",
 							msgTimestamp.Format("2006-01-02 15:04:05"), sender, chatJID, mediaType, filename, content)
 					} else {
-						logger.Infof("Stored message: [%s] %s -> %s: %s",
+						logger.Debugf("Stored message: [%s] %s -> %s: %s",
 							msgTimestamp.Format("2006-01-02 15:04:05"), sender, chatJID, content)
 					}
 				}
