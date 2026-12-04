@@ -436,7 +436,7 @@ def send_file(recipient: str, media_path: str, caption: str = "") -> dict[str, A
     Args:
         recipient: Either a phone number with country code (no + or symbols),
                  or a JID (e.g., "123456789@s.whatsapp.net" or "123456789@g.us")
-        media_path: Absolute path to the media file (image, video, document)
+        media_path: absolute path to any readable local file (it is copied to the bridge outbox before sending)
         caption: Optional text rendered with the file as a caption. Omit for a
                  bare attachment.
 
@@ -456,7 +456,7 @@ def send_audio_message(recipient: str, media_path: str) -> dict[str, Any]:
     Args:
         recipient: The recipient - either a phone number with country code but no + or other symbols,
                  or a JID (e.g., "123456789@s.whatsapp.net" or a group JID like "123456789@g.us")
-        media_path: The absolute path to the audio file to send (will be converted to Opus .ogg if it's not a .ogg file)
+        media_path: absolute path to any readable local audio file (it is copied to the bridge outbox before sending; converted to Opus .ogg first if it is not a .ogg file)
 
     Returns:
         A dictionary containing success status and a status message

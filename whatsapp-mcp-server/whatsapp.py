@@ -10,6 +10,7 @@ from typing import Any
 import requests
 
 import audio
+import outbox
 
 # Configuration via environment variables with sensible defaults
 _DEFAULT_BRIDGE_STORE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "whatsapp-bridge", "store")
@@ -1217,19 +1218,30 @@ def send_file(recipient: str, media_path: str, caption: str = "") -> tuple[bool,
         if not os.path.isfile(media_path):
             return False, f"Media file not found: {media_path}"
 
-        url = f"{WHATSAPP_API_BASE_URL}/send"
-        payload = {"recipient": recipient, "media_path": media_path}
-        if caption:
-            payload["message"] = caption
+        try:
+            staged = outbox.stage(media_path)
+        except ValueError as e:
+            return False, str(e)
 
-        response = requests.post(url, json=payload, headers=_bridge_headers())
+        try:
+            url = f"{WHATSAPP_API_BASE_URL}/send"
+            payload = {"recipient": recipient, "media_path": staged}
+            if caption:
+                payload["message"] = caption
 
-        # Check if the request was successful
-        if response.status_code == 200:
-            result = response.json()
-            return result.get("success", False), result.get("message", "Unknown response")
-        else:
-            return False, f"Error: HTTP {response.status_code} - {response.text}"
+            response = requests.post(url, json=payload, headers=_bridge_headers())
+
+            # Check if the request was successful
+            if response.status_code == 200:
+                result = response.json()
+                return result.get("success", False), result.get("message", "Unknown response")
+            else:
+                return False, f"Error: HTTP {response.status_code} - {response.text}"
+        finally:
+            # The bridge reads and uploads the file before it replies, so the
+            # staged copy can go now. Files already in the outbox are left alone.
+            if staged != os.path.realpath(os.path.expanduser(media_path)):
+                outbox.cleanup(staged)
 
     except requests.RequestException as e:
         return False, f"Request error: {str(e)}"
@@ -1259,9 +1271,15 @@ def send_audio_message(recipient: str, media_path: str) -> tuple[bool, str]:
             except Exception as e:
                 return False, f"Error converting file to opus ogg. You likely need to install ffmpeg: {str(e)}"
 
+        staged: str | None = None
         try:
+            try:
+                staged = outbox.stage(media_path)
+            except ValueError as e:
+                return False, str(e)
+
             url = f"{WHATSAPP_API_BASE_URL}/send"
-            payload = {"recipient": recipient, "media_path": media_path}
+            payload = {"recipient": recipient, "media_path": staged}
 
             response = requests.post(url, json=payload, headers=_bridge_headers())
 
@@ -1272,6 +1290,8 @@ def send_audio_message(recipient: str, media_path: str) -> tuple[bool, str]:
             else:
                 return False, f"Error: HTTP {response.status_code} - {response.text}"
         finally:
+            if staged and staged != os.path.realpath(os.path.expanduser(media_path)):
+                outbox.cleanup(staged)
             # The converted file is a NamedTemporaryFile(delete=False); remove it
             # once the bridge has read it so every audio send doesn't leak an .ogg.
             if converted_path:

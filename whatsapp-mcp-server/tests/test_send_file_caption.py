@@ -35,7 +35,9 @@ def test_send_file_with_caption_sends_one_request(monkeypatch, tmp_path):
     assert calls[0]["url"].endswith("/send")
     assert calls[0]["headers"] == {"Authorization": "Bearer test-token"}
     payload = calls[0]["json"]
-    assert payload["media_path"] == str(media)
+    # The file is staged into the outbox before it is sent.
+    assert payload["media_path"].endswith("/report.pdf")
+    assert payload["media_path"] != str(media)
     assert payload["message"] == "Q3 numbers"
 
 

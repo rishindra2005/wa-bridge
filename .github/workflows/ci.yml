@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Weekly, so new advisories are caught without a push.
+    - cron: "23 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    name: Go · fmt, vet, test, build, govulncheck
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: whatsapp-bridge/go.mod
+          cache-dependency-path: whatsapp-bridge/go.sum
+      - name: gofmt
+        working-directory: whatsapp-bridge
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+      - name: vet
+        working-directory: whatsapp-bridge
+        run: go vet ./...
+      - name: test
+        working-directory: whatsapp-bridge
+        run: go test ./...
+      - name: build
+        working-directory: whatsapp-bridge
+        run: go build ./...
+      - name: govulncheck
+        working-directory: whatsapp-bridge
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          "$(go env GOPATH)/bin/govulncheck" ./...
+
+  mcp:
+    name: Python MCP · tests, pip-audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: pytest
+        working-directory: whatsapp-mcp-server
+        run: uv run --frozen --extra dev pytest -q
+      - name: pip-audit
+        working-directory: whatsapp-mcp-server
+        run: |
+          uv export --frozen --no-hashes > /tmp/req.txt
+          uvx pip-audit -r /tmp/req.txt --disable-pip --no-deps

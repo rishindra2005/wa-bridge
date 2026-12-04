@@ -3304,6 +3304,7 @@ func main() {
 		case *events.Connected:
 			logger.Infof("✓ Successfully connected to WhatsApp servers")
 			reconcileChatStateAsync(client, messageStore, logger, "connect")
+			go sweepStaleCalls(messageStore, logger)
 
 		case *events.LoggedOut:
 			logger.Warnf("⚠️  Device logged out, please scan QR code to log in again")
@@ -3316,6 +3317,10 @@ func main() {
 		client.AddEventHandler(func(evt interface{}) { eventHandler(client, evt) })
 	}
 	registerEvents(client)
+
+	stopStaleCalls := make(chan struct{})
+	defer close(stopStaleCalls)
+	startStaleCallSweeper(messageStore, logger, stopStaleCalls)
 
 	// Resolve the allow-listed roots that media_path values in /api/send must
 	// live under. See media_path.go for the rationale.
@@ -3553,6 +3558,15 @@ func handleCallOffer(client *whatsmeow.Client, messageStore *MessageStore, meta 
 	}
 	logger.Infof("%s %s: id=%s type=%s from=%s chat=%s",
 		kind, direction, meta.CallID, callType, fromJID, chatJID)
+
+	// An offer delivered long after it was made (we reconnected) already ended.
+	if time.Since(meta.Timestamp) > staleCallAge {
+		if _, err := messageStore.CloseStaleCalls(time.Now()); err != nil {
+			logger.Warnf("Failed to close late call offer: %v", err)
+			return
+		}
+		logger.Infof("late call offer stored as missed: id=%s chat=%s", meta.CallID, chatJID)
+	}
 }
 
 // historyMessageIsStorable mirrors the skip rule in handleHistorySync's store
