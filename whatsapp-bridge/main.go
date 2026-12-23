@@ -3182,6 +3182,9 @@ func main() {
 	connection.qrChannel = func(ctx context.Context) (<-chan whatsmeow.QRChannelItem, error) {
 		return connection.client.Load().GetQRChannel(ctx)
 	}
+	connection.refreshVersion = func(ctx context.Context) error {
+		return refreshWAVersion(ctx, logger)
+	}
 	var registerEvents func(*whatsmeow.Client)
 	connection.preparePairing = func() { connection.replaceDeletedClient(container.NewDevice, registerEvents) }
 	if info, err := os.Stdout.Stat(); err == nil && info.Mode()&os.ModeCharDevice != 0 {
@@ -3310,7 +3313,7 @@ func main() {
 			logger.Warnf("⚠️  Device logged out, please scan QR code to log in again")
 
 		case *events.ClientOutdated:
-			logger.Errorf("❌ Client outdated - please update whatsmeow library")
+			logger.Warnf("WhatsApp rejected client version %s (405); fetching the current version and retrying", store.GetWAVersion())
 		}
 	}
 	registerEvents = func(client *whatsmeow.Client) {

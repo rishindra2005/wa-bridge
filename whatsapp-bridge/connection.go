@@ -47,11 +47,28 @@ type connectionManager struct {
 	qrChannel      func(context.Context) (<-chan whatsmeow.QRChannelItem, error)
 	preparePairing func()
 	renderQR       func(string)
+	// refreshVersion fetches the WhatsApp Web version WhatsApp currently
+	// accepts. The library's compiled-in version expires every few weeks, and
+	// without this a 405 "client outdated" left the bridge offline until a
+	// rebuild. Runs before the first attempt and after every rejection.
+	refreshVersion  func(context.Context) error
+	versionStale    bool
+	outdatedStrikes int
+}
+
+// outdatedBackoff spaces retries after a 405 so a version that is still
+// rejected does not hammer WhatsApp: 5s, 1m, 5m, 15m, then every 30m.
+func outdatedBackoff(strikes int) time.Duration {
+	steps := []time.Duration{5 * time.Second, time.Minute, 5 * time.Minute, 15 * time.Minute}
+	if strikes >= 1 && strikes <= len(steps) {
+		return steps[strikes-1]
+	}
+	return 30 * time.Minute
 }
 
 func newConnectionManager(paired bool) *connectionManager {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &connectionManager{ctx: ctx, cancel: cancel, authTimeout: 45 * time.Second, status: connectionStatus{
+	return &connectionManager{ctx: ctx, cancel: cancel, authTimeout: 45 * time.Second, versionStale: true, status: connectionStatus{
 		State: "disconnected", Paired: paired, Message: "WhatsApp is disconnected.", UpdatedAt: time.Now().UTC(),
 	}}
 }
@@ -98,6 +115,7 @@ func (c *connectionManager) handleEvent(evt interface{}) {
 	switch v := evt.(type) {
 	case *events.Connected:
 		c.status.Paired = true
+		c.outdatedStrikes = 0
 		c.setLocked("connected", "Connected to WhatsApp.", "")
 	case *events.KeepAliveTimeout:
 		if c.status.Connected && time.Since(v.LastSuccess) > whatsmeow.KeepAliveMaxFailTime {
@@ -111,10 +129,10 @@ func (c *connectionManager) handleEvent(evt interface{}) {
 		c.status.Paired = false
 		c.setLocked("logged_out", "Link WhatsApp from your phone to receive messages again.", "logged_out")
 	case *events.ClientOutdated:
-		c.setLocked("outdated", "The WhatsApp client needs an update. Re-linking will not fix this.", "405")
+		c.markOutdatedLocked()
 	case *events.ConnectFailure:
 		if v.Reason == events.ConnectFailureClientOutdated {
-			c.setLocked("outdated", "The WhatsApp client needs an update.", "405")
+			c.markOutdatedLocked()
 		} else {
 			c.setLocked("error", fmt.Sprintf("WhatsApp connection failed (%s).", v.Reason), fmt.Sprint(int(v.Reason)))
 		}
@@ -129,6 +147,16 @@ func (c *connectionManager) handleEvent(evt interface{}) {
 			c.setLocked("disconnected", "Disconnected from WhatsApp. Retrying shortly.", "disconnected")
 		}
 	}
+}
+
+// markOutdatedLocked records a 405 and schedules a retry that first fetches the
+// current WhatsApp Web version. Re-linking never helps here, so the phone
+// pairing is left alone.
+func (c *connectionManager) markOutdatedLocked() {
+	c.outdatedStrikes++
+	c.versionStale = true
+	c.setLocked("outdated", "WhatsApp rejected this client version. Updating it automatically and retrying.", "405")
+	c.nextRetry = time.Now().Add(outdatedBackoff(c.outdatedStrikes))
 }
 func (c *connectionManager) reconnect() {
 	c.mu.Lock()
@@ -162,6 +190,15 @@ func (c *connectionManager) attempt(paired bool) {
 	ctx, cancel := context.WithTimeout(c.ctx, 3*time.Minute)
 	defer cancel()
 	c.disconnect()
+	c.mu.Lock()
+	stale := c.versionStale
+	c.versionStale = false
+	c.mu.Unlock()
+	if stale && c.refreshVersion != nil {
+		rctx, rcancel := context.WithTimeout(c.ctx, 20*time.Second)
+		_ = c.refreshVersion(rctx) // Failure keeps the last known version.
+		rcancel()
+	}
 	var codes <-chan whatsmeow.QRChannelItem
 	if !paired {
 		c.preparePairing()
@@ -259,7 +296,7 @@ func (c *connectionManager) start() {
 				return
 			case <-ticker.C:
 				c.mu.Lock()
-				retry := c.status.Paired && (c.status.State == "disconnected" || c.status.State == "error") && !time.Now().Before(c.nextRetry)
+				retry := c.status.Paired && (c.status.State == "disconnected" || c.status.State == "error" || c.status.State == "outdated") && !time.Now().Before(c.nextRetry)
 				c.mu.Unlock()
 				if retry {
 					c.reconnect()
